@@ -15,7 +15,7 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 
 [assembly: AssemblyTitle("FringeFree")]
-[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
 
 static class Program
 {
@@ -43,6 +43,14 @@ class Preset
     { Name = n; Description = d; SmoothingType = t; Level = l; IconColor = c; }
 }
 
+// A named value for a simple radio-style submenu (subpixel order, contrast levels).
+class NamedValue
+{
+    public string Name;
+    public int Value;
+    public NamedValue(string n, int v) { Name = n; Value = v; }
+}
+
 class TrayApp : ApplicationContext
 {
     // NOTE: internal names (OledTextFix) are kept so existing backups/preferences from earlier builds still work.
@@ -53,11 +61,22 @@ class TrayApp : ApplicationContext
 
     [DllImport("user32.dll", SetLastError = true)]
     static extern bool SystemParametersInfo(uint action, uint param, IntPtr data, uint flags);
+    // Overload for the two "get" calls below, which fill a UINT rather than taking the value inline.
+    [DllImport("user32.dll", SetLastError = true)]
+    static extern bool SystemParametersInfo(uint action, uint param, out uint data, uint flags);
     [DllImport("user32.dll")]
     static extern bool DestroyIcon(IntPtr h);
 
     const uint SPI_SETFONTSMOOTHING = 0x004B;
     const uint SPI_SETFONTSMOOTHINGTYPE = 0x200B;
+    // Classic GDI ClearType knobs (affect Explorer, Notepad, Office, and most desktop apps -
+    // not the WPF/Avalon ClearType level below, which is a separate rendering stack).
+    const uint SPI_GETFONTSMOOTHINGCONTRAST = 0x200C;
+    const uint SPI_SETFONTSMOOTHINGCONTRAST = 0x200D;
+    const uint SPI_GETFONTSMOOTHINGORIENTATION = 0x2012;
+    const uint SPI_SETFONTSMOOTHINGORIENTATION = 0x2013;
+    const int FE_FONTSMOOTHINGORIENTATIONBGR = 0;
+    const int FE_FONTSMOOTHINGORIENTATIONRGB = 1;
     const uint SPIF_UPDATE_AND_BROADCAST = 0x3;
 
     readonly Preset[] presets = new Preset[] {
@@ -66,9 +85,26 @@ class TrayApp : ApplicationContext
         new Preset("Windows default (ClearType)", "Standard Windows behaviour", 2, 100, Color.FromArgb(110, 118, 129)),
     };
 
+    // Fine-tuning beyond the three presets: the actual knobs the Windows ClearType tuner exposes,
+    // surfaced directly so a mismatched subpixel order or weak/strong rendering can be corrected
+    // without a background process or hooked renderer (what makes MacType heavy). These only affect
+    // classic GDI ClearType, not the Avalon/WPF ClearType level the presets above already manage.
+    static readonly NamedValue[] orientationOptions = new NamedValue[] {
+        new NamedValue("RGB stripe (most monitors)", FE_FONTSMOOTHINGORIENTATIONRGB),
+        new NamedValue("BGR stripe (reversed order)", FE_FONTSMOOTHINGORIENTATIONBGR),
+    };
+    static readonly NamedValue[] contrastOptions = new NamedValue[] {
+        new NamedValue("Low (1000)", 1000),
+        new NamedValue("Default (1400)", 1400),
+        new NamedValue("High (1800)", 1800),
+        new NamedValue("Maximum (2200)", 2200),
+    };
+
     readonly NotifyIcon tray;
     readonly ContextMenuStrip menu;
     readonly List<ToolStripMenuItem> presetItems = new List<ToolStripMenuItem>();
+    readonly List<ToolStripMenuItem> orientationItems = new List<ToolStripMenuItem>();
+    readonly List<ToolStripMenuItem> contrastItems = new List<ToolStripMenuItem>();
     ToolStripMenuItem startupItem;
     ToolStripMenuItem braveItem;
     const string BraveFlag = "--disable-lcd-text";
@@ -99,6 +135,32 @@ class TrayApp : ApplicationContext
             presetItems.Add(it);
             menu.Items.Add(it);
         }
+
+        menu.Items.Add(new ToolStripSeparator());
+
+        ToolStripMenuItem orientationMenu = new ToolStripMenuItem("Subpixel order (classic ClearType)");
+        orientationMenu.ToolTipText = "Corrects colour fringing caused by assuming the wrong subpixel order. Affects GDI-rendered text (Explorer, Notepad, Office, most desktop apps).";
+        foreach (NamedValue opt in orientationOptions)
+        {
+            NamedValue captured = opt;
+            ToolStripMenuItem it = new ToolStripMenuItem(opt.Name);
+            it.Click += delegate { ApplyOrientation(captured.Value); RefreshChecks(); };
+            orientationItems.Add(it);
+            orientationMenu.DropDownItems.Add(it);
+        }
+        menu.Items.Add(orientationMenu);
+
+        ToolStripMenuItem contrastMenu = new ToolStripMenuItem("Text contrast (classic ClearType)");
+        contrastMenu.ToolTipText = "Finer strength control than the presets above, similar to MacType's contrast setting. Affects GDI-rendered text.";
+        foreach (NamedValue opt in contrastOptions)
+        {
+            NamedValue captured = opt;
+            ToolStripMenuItem it = new ToolStripMenuItem(opt.Name);
+            it.Click += delegate { ApplyContrast(captured.Value); RefreshChecks(); };
+            contrastItems.Add(it);
+            contrastMenu.DropDownItems.Add(it);
+        }
+        menu.Items.Add(contrastMenu);
 
         menu.Items.Add(new ToolStripSeparator());
         ToolStripMenuItem restore = new ToolStripMenuItem("Restore my original settings");
@@ -352,6 +414,30 @@ class TrayApp : ApplicationContext
         return 100;
     }
 
+    static int ReadContrast()
+    {
+        uint v;
+        if (SystemParametersInfo(SPI_GETFONTSMOOTHINGCONTRAST, 0, out v, 0)) return (int)v;
+        return 1400; // Windows default
+    }
+
+    static int ReadOrientation()
+    {
+        uint v;
+        if (SystemParametersInfo(SPI_GETFONTSMOOTHINGORIENTATION, 0, out v, 0)) return (int)v;
+        return FE_FONTSMOOTHINGORIENTATIONRGB; // Windows default
+    }
+
+    static void ApplyContrast(int contrast)
+    {
+        SystemParametersInfo(SPI_SETFONTSMOOTHINGCONTRAST, 0, (IntPtr)contrast, SPIF_UPDATE_AND_BROADCAST);
+    }
+
+    static void ApplyOrientation(int orientation)
+    {
+        SystemParametersInfo(SPI_SETFONTSMOOTHINGORIENTATION, 0, (IntPtr)orientation, SPIF_UPDATE_AND_BROADCAST);
+    }
+
     static List<string> AvalonDisplays()
     {
         List<string> names = new List<string>();
@@ -388,6 +474,8 @@ class TrayApp : ApplicationContext
                 using (RegistryKey k = Registry.CurrentUser.OpenSubKey(AvalonKey + "\\" + d))
                     lines.Add("Level:" + d + "=" + Stringify(k == null ? null : k.GetValue("ClearTypeLevel")));
             }
+            lines.Add("Contrast=" + ReadContrast());
+            lines.Add("Orientation=" + ReadOrientation());
             File.WriteAllLines(backupFile, lines.ToArray());
         }
         catch { }
@@ -404,7 +492,7 @@ class TrayApp : ApplicationContext
                 tray.ShowBalloonTip(3000, "FringeFree", "No backup found.", ToolTipIcon.Warning);
                 return;
             }
-            string fs = null, fst = null;
+            string fs = null, fst = null, contrastStr = null, orientationStr = null;
             Dictionary<string, string> levels = new Dictionary<string, string>();
             foreach (string line in File.ReadAllLines(backupFile))
             {
@@ -413,6 +501,8 @@ class TrayApp : ApplicationContext
                 string key = line.Substring(0, i), val = line.Substring(i + 1);
                 if (key == "FontSmoothing") fs = val;
                 else if (key == "FontSmoothingType") fst = val;
+                else if (key == "Contrast") contrastStr = val;
+                else if (key == "Orientation") orientationStr = val;
                 else if (key.StartsWith("Level:")) levels[key.Substring(6)] = val;
             }
 
@@ -431,6 +521,9 @@ class TrayApp : ApplicationContext
                     else k.SetValue("ClearTypeLevel", int.Parse(kv.Value, CultureInfo.InvariantCulture), RegistryValueKind.DWord);
                 }
             }
+            if (contrastStr != null) ApplyContrast(int.Parse(contrastStr, CultureInfo.InvariantCulture));
+            if (orientationStr != null) ApplyOrientation(int.Parse(orientationStr, CultureInfo.InvariantCulture));
+
             int t = (fst == null || fst == "null") ? 2 : int.Parse(fst, CultureInfo.InvariantCulture);
             Broadcast(t);
             RefreshChecks();
@@ -506,6 +599,13 @@ class TrayApp : ApplicationContext
             presetItems[i].Checked = match;
             if (match) active = presets[i];
         }
+        int orientation = ReadOrientation();
+        for (int i = 0; i < orientationOptions.Length; i++)
+            orientationItems[i].Checked = orientationOptions[i].Value == orientation;
+        int contrast = ReadContrast();
+        for (int i = 0; i < contrastOptions.Length; i++)
+            contrastItems[i].Checked = contrastOptions[i].Value == contrast;
+
         startupItem.Checked = IsStartupEnabled();
         braveItem.Checked = BravePref();
         SetIcon(active == null ? Color.FromArgb(150, 60, 160) : active.IconColor);
