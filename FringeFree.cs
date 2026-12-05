@@ -51,6 +51,117 @@ class NamedValue
     public NamedValue(string n, int v) { Name = n; Value = v; }
 }
 
+// A small window that renders sample text two ways - grayscale and ClearType - so the
+// difference (and the colour fringing ClearType can introduce) is visible directly, instead
+// of having to judge it from real app windows. This draws with explicit GDI+ rendering hints,
+// so it always shows the same comparison regardless of the live system setting; it's a
+// simulation of the two styles, not a live mirror of your exact monitor's subpixel geometry.
+class PreviewForm : Form
+{
+    public PreviewForm()
+    {
+        Text = "FringeFree - Text Rendering Preview";
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        MaximizeBox = false;
+        MinimizeBox = false;
+        StartPosition = FormStartPosition.CenterScreen;
+        ClientSize = new Size(620, 470);
+        BackColor = Color.White;
+
+        AddLabel("A simulation of the two rendering styles the presets use, side by side. " +
+            "Colour fringing on your own panel depends on its subpixel layout, so treat this as " +
+            "a guide and compare with real text after applying a preset.",
+            new Point(16, 12), new Size(588, 44));
+
+        AddLabel("Grayscale", new Point(60, 56), Size.Empty);
+        AddLabel("ClearType (colour subpixel)", new Point(340, 56), Size.Empty);
+
+        int y = 76;
+        string sample = "Aa Bb Fringe 123";
+        float[] sizes = { 9f, 11f, 14f };
+        foreach (float sz in sizes)
+        {
+            AddLabel(sz.ToString("0", CultureInfo.InvariantCulture) + "pt", new Point(16, y + 8), Size.Empty);
+            using (Font f = new Font("Segoe UI", sz))
+            {
+                AddImage(RenderSample(sample, f, TextRenderingHint.AntiAliasGridFit, new Size(260, 30)), new Point(60, y));
+                AddImage(RenderSample(sample, f, TextRenderingHint.ClearTypeGridFit, new Size(260, 30)), new Point(340, y));
+            }
+            y += 40;
+        }
+
+        y += 8;
+        AddLabel("Magnified 8x (9pt \"A\") - look for faint colour edges on the right:", new Point(16, y), new Size(588, 18));
+        y += 22;
+        using (Font f = new Font("Segoe UI", 9f))
+        {
+            Bitmap gray = RenderSample("A", f, TextRenderingHint.AntiAliasGridFit, new Size(24, 24));
+            Bitmap ct = RenderSample("A", f, TextRenderingHint.ClearTypeGridFit, new Size(24, 24));
+            Bitmap grayZoom = Magnify(gray, new Rectangle(2, 2, 18, 18), 8);
+            Bitmap ctZoom = Magnify(ct, new Rectangle(2, 2, 18, 18), 8);
+            AddImage(grayZoom, new Point(60, y), true);
+            AddImage(ctZoom, new Point(340, y), true);
+            y += grayZoom.Height + 16;
+        }
+
+        AddLabel("The \"Reduced ClearType (50%)\" preset sits visually between these two. The actual " +
+            "result on screen also depends on the Subpixel order and Text contrast settings in the tray menu.",
+            new Point(16, y), new Size(588, 40));
+        y += 48;
+
+        Button close = new Button();
+        close.Text = "Close";
+        close.Location = new Point(520, y);
+        close.Click += delegate { Close(); };
+        Controls.Add(close);
+    }
+
+    void AddLabel(string text, Point loc, Size size)
+    {
+        Label l = new Label();
+        l.Text = text;
+        l.Location = loc;
+        if (size == Size.Empty) l.AutoSize = true; else l.Size = size;
+        Controls.Add(l);
+    }
+
+    void AddImage(Bitmap bmp, Point loc, bool border)
+    {
+        PictureBox pb = new PictureBox();
+        pb.Image = bmp;
+        pb.Size = bmp.Size;
+        pb.Location = loc;
+        if (border) pb.BorderStyle = BorderStyle.FixedSingle;
+        Controls.Add(pb);
+    }
+    void AddImage(Bitmap bmp, Point loc) { AddImage(bmp, loc, false); }
+
+    static Bitmap RenderSample(string text, Font font, TextRenderingHint hint, Size size)
+    {
+        Bitmap bmp = new Bitmap(size.Width, size.Height);
+        using (Graphics g = Graphics.FromImage(bmp))
+        {
+            // ClearTypeGridFit needs an opaque background to render correctly.
+            g.Clear(Color.White);
+            g.TextRenderingHint = hint;
+            g.DrawString(text, font, Brushes.Black, new PointF(2f, 2f));
+        }
+        return bmp;
+    }
+
+    static Bitmap Magnify(Bitmap src, Rectangle crop, int factor)
+    {
+        Bitmap result = new Bitmap(crop.Width * factor, crop.Height * factor);
+        using (Graphics g = Graphics.FromImage(result))
+        {
+            g.InterpolationMode = InterpolationMode.NearestNeighbor;
+            g.PixelOffsetMode = PixelOffsetMode.Half;
+            g.DrawImage(src, new Rectangle(0, 0, result.Width, result.Height), crop, GraphicsUnit.Pixel);
+        }
+        return result;
+    }
+}
+
 class TrayApp : ApplicationContext
 {
     // NOTE: internal names (OledTextFix) are kept so existing backups/preferences from earlier builds still work.
@@ -107,6 +218,7 @@ class TrayApp : ApplicationContext
     readonly List<ToolStripMenuItem> contrastItems = new List<ToolStripMenuItem>();
     ToolStripMenuItem startupItem;
     ToolStripMenuItem braveItem;
+    PreviewForm previewForm;
     const string BraveFlag = "--disable-lcd-text";
     const string PrefKey = @"SOFTWARE\OledTextFix";
     IntPtr currentHIcon = IntPtr.Zero;
@@ -135,6 +247,11 @@ class TrayApp : ApplicationContext
             presetItems.Add(it);
             menu.Items.Add(it);
         }
+
+        ToolStripMenuItem previewItem = new ToolStripMenuItem("Preview rendering styles...");
+        previewItem.ToolTipText = "Shows sample text rendered grayscale vs ClearType, including a magnified view, so you can see what the presets below actually change.";
+        previewItem.Click += delegate { ShowPreview(); };
+        menu.Items.Add(previewItem);
 
         menu.Items.Add(new ToolStripSeparator());
 
@@ -586,6 +703,21 @@ class TrayApp : ApplicationContext
                " (and any app that still looks fringed) to pick it up.";
     }
 
+    // ---------- preview ----------
+
+    void ShowPreview()
+    {
+        if (previewForm == null || previewForm.IsDisposed)
+        {
+            previewForm = new PreviewForm();
+            previewForm.Show();
+        }
+        else
+        {
+            previewForm.Activate();
+        }
+    }
+
     // ---------- UI state ----------
 
     void RefreshChecks()
@@ -690,6 +822,7 @@ class TrayApp : ApplicationContext
         tray.Visible = false;
         tray.Dispose();
         if (currentHIcon != IntPtr.Zero) DestroyIcon(currentHIcon);
+        if (previewForm != null && !previewForm.IsDisposed) previewForm.Close();
         ExitThread();
     }
 }

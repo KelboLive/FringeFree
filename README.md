@@ -12,6 +12,7 @@ OLED monitors use subpixel layouts (triangular on QD-OLED, RWBG/RGWB on WOLED) t
   - **Windows default**: standard ClearType.
 - **Applies instantly** to the system font-smoothing setting and the DirectWrite ClearType level, and notifies running windows.
 - **Subpixel order and contrast controls**: the same knobs the Windows ClearType tuner exposes (`FontSmoothingOrientation`, `FontSmoothingContrast`), surfaced directly in the tray menu so a wrong subpixel-order assumption or too-weak/strong rendering can be corrected by hand, without a background process or hooked text renderer.
+- **Preview rendering styles**: a tray menu item opens a window showing sample text rendered grayscale vs ClearType side by side, plus an 8x magnified "A" so colour fringing at glyph edges is visible directly, before (or instead of) applying a preset to real windows.
 - **Backs up your original settings** on first run, with a **Restore my original settings** menu item.
 - **Brave support**: adds Chromium's `--disable-lcd-text` flag to Brave's shortcuts (desktop, Start menu, taskbar pin) so Brave uses grayscale text. Includes a **Restart Brave now** button. The flag is re-applied on launch in case a Brave update recreates the shortcuts.
 - **Tells you which browsers need a restart** after you change a preset.
