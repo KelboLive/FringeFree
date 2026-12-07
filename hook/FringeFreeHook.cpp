@@ -43,6 +43,8 @@
 
 #pragma comment(lib, "dwrite.lib")
 #pragma comment(lib, "shell32.lib")
+#pragma comment(lib, "user32.lib")   // SystemParametersInfoW
+#pragma comment(lib, "advapi32.lib") // RegOpenKeyExW / RegQueryValueExW / RegCloseKey
 
 namespace {
 

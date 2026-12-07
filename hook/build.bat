@@ -28,7 +28,7 @@ if errorlevel 1 goto :error
 
 link /nologo /DLL /OUT:FringeFreeHook.dll ^
     FringeFreeHook.obj buffer.obj hook.obj trampoline.obj hde32.obj hde64.obj ^
-    dwrite.lib shell32.lib ole32.lib
+    dwrite.lib shell32.lib ole32.lib user32.lib advapi32.lib
 if errorlevel 1 goto :error
 
 del *.obj >nul 2>nul
