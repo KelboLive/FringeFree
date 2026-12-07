@@ -17,7 +17,8 @@ OLED monitors use subpixel layouts (triangular on QD-OLED, RWBG/RGWB on WOLED) t
 - **Brave support**: adds Chromium's `--disable-lcd-text` flag to Brave's shortcuts (desktop, Start menu, taskbar pin) so Brave uses grayscale text. Includes a **Restart Brave now** button. The flag is re-applied on launch in case a Brave update recreates the shortcuts.
 - **Tells you which browsers need a restart** after you change a preset.
 - **Start with Windows** toggle, and a shortcut to the built-in ClearType tuner.
-- **Lightweight**: one C# file, no installer, no dependencies, no admin rights, nothing injected into other apps.
+- **Lightweight by default**: one C# file, no installer, no dependencies, no admin rights, nothing injected into other apps.
+- **System-wide mode (experimental, opt-in)**: a small native hook, loaded into other processes via `AppInit_DLLs`, that reaches DirectWrite/WinUI apps the above can't (Task Manager, Settings, and others that read ClearType settings once and ignore later changes). This is a materially bigger step than anything above - it needs one-time admin rights, and the usual cautions around code loaded into other processes apply. See [`hook/README.md`](hook/README.md) before using it.
 
 ## Install
 

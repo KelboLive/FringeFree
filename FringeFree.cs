@@ -15,20 +15,26 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 
 [assembly: AssemblyTitle("FringeFree")]
-[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
 
 static class Program
 {
     [STAThread]
-    static void Main()
+    static int Main(string[] args)
     {
+        // Relaunched by LaunchElevated (see SystemWideHook.cs) to do one privileged
+        // action under UAC, then exit immediately - no tray icon in this invocation.
+        if (args.Length == 1 && (args[0] == "--install-hook" || args[0] == "--uninstall-hook"))
+            return SystemWideHook.RunPrivilegedCommand(args[0]);
+
         bool created;
         using (Mutex m = new Mutex(true, "OledTextFix_SingleInstance", out created))
         {
-            if (!created) return;
+            if (!created) return 0;
             Application.EnableVisualStyles();
             Application.Run(new TrayApp());
         }
+        return 0;
     }
 }
 
@@ -219,6 +225,9 @@ class TrayApp : ApplicationContext
     ToolStripMenuItem startupItem;
     ToolStripMenuItem braveItem;
     PreviewForm previewForm;
+    ToolStripMenuItem hookInstallItem;
+    ToolStripMenuItem hookToggleItem;
+    ToolStripMenuItem hookUninstallItem;
     const string BraveFlag = "--disable-lcd-text";
     const string PrefKey = @"SOFTWARE\OledTextFix";
     IntPtr currentHIcon = IntPtr.Zero;
@@ -302,6 +311,24 @@ class TrayApp : ApplicationContext
         startupItem = new ToolStripMenuItem("Start with Windows");
         startupItem.Click += delegate { ToggleStartup(); };
         menu.Items.Add(startupItem);
+
+        menu.Items.Add(new ToolStripSeparator());
+        ToolStripMenuItem hookMenu = new ToolStripMenuItem("System-wide mode (experimental)");
+        hookMenu.ToolTipText = "Forces DirectWrite/WinUI apps (Task Manager, Settings, and others the presets above can't reach) to use these settings too, via a small hook loaded into every process. Needs admin once to turn on.";
+
+        hookInstallItem = new ToolStripMenuItem("Enable system-wide mode...");
+        hookInstallItem.Click += delegate { OnInstallHook(); };
+        hookMenu.DropDownItems.Add(hookInstallItem);
+
+        hookToggleItem = new ToolStripMenuItem("Active");
+        hookToggleItem.Click += delegate { OnToggleHookEnabled(); };
+        hookMenu.DropDownItems.Add(hookToggleItem);
+
+        hookUninstallItem = new ToolStripMenuItem("Disable and remove completely...");
+        hookUninstallItem.Click += delegate { OnUninstallHook(); };
+        hookMenu.DropDownItems.Add(hookUninstallItem);
+
+        menu.Items.Add(hookMenu);
 
         ToolStripMenuItem exit = new ToolStripMenuItem("Exit");
         exit.Click += delegate { ExitApp(); };
@@ -718,6 +745,50 @@ class TrayApp : ApplicationContext
         }
     }
 
+    // ---------- system-wide hook ----------
+
+    void OnInstallHook()
+    {
+        DialogResult r = MessageBox.Show(
+            "This installs a small native component that gets loaded into every program that draws its own text (via AppInit_DLLs), so apps that ignore the settings above - Task Manager, Settings, and similar - get the same rendering too.\n\n" +
+            "This is a materially bigger step than anything else in FringeFree:\n" +
+            "- It needs administrator rights once, now, to set up.\n" +
+            "- It runs inside every such program on your PC, not just FringeFree's own.\n" +
+            "- Security software may flag or quarantine it, since the technique (code loaded into other processes) is the same one malware uses.\n" +
+            "- Explorer and core system processes are excluded by default; everything else is included unless you edit the list yourself (%ProgramData%\\FringeFree\\hook.cfg).\n\n" +
+            "Continue?",
+            "FringeFree - Enable system-wide mode", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+        if (r != DialogResult.Yes) return;
+
+        bool ok = SystemWideHook.LaunchElevated("--install-hook");
+        tray.ShowBalloonTip(6000, "FringeFree",
+            ok ? "System-wide mode installed and active." : "Install didn't complete - see the admin-prompt window for the reason, or it was cancelled.",
+            ok ? ToolTipIcon.Info : ToolTipIcon.Warning);
+        RefreshChecks();
+    }
+
+    void OnUninstallHook()
+    {
+        bool ok = SystemWideHook.LaunchElevated("--uninstall-hook");
+        tray.ShowBalloonTip(5000, "FringeFree",
+            ok ? "System-wide mode removed." : "Removal didn't complete or was cancelled.",
+            ok ? ToolTipIcon.Info : ToolTipIcon.Warning);
+        RefreshChecks();
+    }
+
+    void OnToggleHookEnabled()
+    {
+        if (!SystemWideHook.IsInstalled())
+        {
+            tray.ShowBalloonTip(5000, "FringeFree", "Enable system-wide mode first - it needs the one-time admin install.", ToolTipIcon.Info);
+            return;
+        }
+        bool enabling = !SystemWideHook.IsEnabled();
+        if (!SystemWideHook.SetEnabled(enabling))
+            tray.ShowBalloonTip(5000, "FringeFree", "Couldn't change that - try \"Enable system-wide mode\" again to repair its permissions.", ToolTipIcon.Warning);
+        RefreshChecks();
+    }
+
     // ---------- UI state ----------
 
     void RefreshChecks()
@@ -740,6 +811,13 @@ class TrayApp : ApplicationContext
 
         startupItem.Checked = IsStartupEnabled();
         braveItem.Checked = BravePref();
+
+        bool hookInstalled = SystemWideHook.IsInstalled();
+        hookInstallItem.Enabled = !hookInstalled;
+        hookUninstallItem.Enabled = hookInstalled;
+        hookToggleItem.Enabled = hookInstalled;
+        hookToggleItem.Checked = hookInstalled && SystemWideHook.IsEnabled();
+        hookToggleItem.Text = hookInstalled ? "Active" : "Active (install first)";
         SetIcon(active == null ? Color.FromArgb(150, 60, 160) : active.IconColor);
         tray.Text = "FringeFree - " + (active == null ? "custom settings" : ShortName(active));
     }
