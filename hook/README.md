@@ -112,9 +112,16 @@ out in a hurry.
 
 ## Building it
 
-You need a C++ toolchain, unlike the rest of FringeFree. From a "Developer
-Command Prompt for VS" (Visual Studio, or the standalone Build Tools, with
-the "Desktop development with C++" workload):
+You need a C++ toolchain, unlike the rest of FringeFree. From an **"x64 Native
+Tools Command Prompt for VS"** specifically (Visual Studio, or the standalone
+Build Tools, with the "Desktop development with C++" workload) - not the
+plain "Developer Command Prompt for VS", which defaults to a 32-bit
+toolchain. `build.bat` checks for this and refuses to build the wrong
+architecture, but it's worth knowing why: a 32-bit DLL can't load into a
+64-bit process (almost everything on a modern Windows), and `AppInit_DLLs`
+fails to load a mismatched DLL completely silently - so getting this wrong
+looks exactly like "installed fine, does nothing," with no error to explain
+why.
 
 ```
 hook\build.bat
